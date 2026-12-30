@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="Wohnheim">
+<title>Wohnheim</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0b1b33;color:#f2f5fa;font:16px/1.5 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:34rem;margin:auto;padding:1.2rem}
+h1{font-size:1.5rem;text-align:center}h2{font-size:1.05rem;color:#8fb4ff;margin-top:1.6rem}
+button,input,select{font:inherit;color:inherit;background:#122647;border:1px solid #23395f;border-radius:10px;padding:.6rem .8rem;max-width:100%}
+input,select{width:100%;margin-bottom:.6rem}
+button.on{background:#23447c;border-color:#8fb4ff}
+.row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;padding:.8rem 0;border-bottom:1px solid #23395f}
+.acts{display:flex;flex-wrap:wrap;gap:.35rem}
+small{display:block;color:#9fb0ca}
+.hello{background:linear-gradient(135deg,#1f4a94,#12817f);border-radius:18px;padding:1.2rem;margin-bottom:1rem}
+.hello strong{display:block;font-size:1.5rem}
+.menu{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.menu button{min-height:7rem;font-size:1.1rem;border-radius:16px}
+#msg{color:#f0cd80;text-align:center}
+</style>
+</head>
+<body>
+<main><p id="msg" role="status"></p><div id="app">Lädt …</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script>
+const db=supabase.createClient('https://ffotohcwcxpjhyejkyer.supabase.co','sb_publishable__AarZDOHrTai_osMquGuEQ_NWUPCXGp');
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=()=>new Date().toLocaleDateString('sv');
+const de=d=>d.split('-').reverse().join('.');
+const LABEL={da:'Geldi',gec:'Geç geldi',fehlt:'Gelmedi',frei:'İzinli',offen:'⏳ Wartet',ja:'✅ İzin erhalten',nein:'❌ Abgelehnt'};
+let me=null,page='h',date=today(),prog='',programs=[];
+const say=t=>$('msg').textContent=t;
+const btn=(a,v,t,on)=>`<button data-a="${a}" data-v="${esc(v)}" class="${on?'on':''}">${t}</button>`;
+const row=(a,b='')=>`<div class="row"><div>${a}</div>${b}</div>`;
+const rows=l=>l.join('')||row('<small>Noch nichts vorhanden.</small>');
+const opts=(l,sel)=>l.map(([v,t])=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(t)}</option>`).join('');
+async function q(query){const{data,error}=await query;if(error){say('Das hat nicht geklappt: '+error.message);throw error}return data}
+
+async function start(){
+  const{data:{session}}=await db.auth.getSession();
+  me=null;
+  if(session){
+    me=(await q(db.from('profiles').select('*').eq('id',session.user.id)))[0];
+    if(!me||!me.active){await db.auth.signOut();me=null;say('Dieses Konto ist noch nicht freigeschaltet.')}
+  }
+  if(me){programs=(await q(db.from('programs').select('name'))).map(p=>p.name);prog=prog||programs[0]}
+  render();
+}
+let turn=0;
+async function render(){
+  const mine=++turn;
+  let h='<h1>Wohnheim</h1>';
+  if(!me){
+    $('app').innerHTML=h+`<input id="mail" type="email" placeholder="E-Mail" autocomplete="username"><input id="pw" type="password" placeholder="Passwort" autocomplete="current-password">${btn('in','','Anmelden',true)}`;
+    return;
+  }
+  const hoca=me.role==='hoca';
+  if(page==='h'){
+    const open=(await q(db.from('izin').select('id').eq('status','offen').eq(hoca?'hoca':'talebe',me.id))).length;
+    h+=`<div class="hello">Hoş geldin,<strong>${esc(me.name)}</strong>${hoca?'Hoca':'Talebe'}</div><div class="menu">${btn('go','i',`📝<br>İzin${open?`<small>${open} offen</small>`:''}`)}${btn('go','y','✅<br>Yoklama')}</div><p>${btn('load','','Aktualisieren')} ${btn('out','','Abmelden')}</p>`;
+  }else if(page==='i'){
+    const list=await q(db.from('izin').select('*').eq(hoca?'hoca':'talebe',me.id).order('id',{ascending:false}));
+    const people=await q(db.from('profiles').select('id,name,role'));
+    const name=id=>esc(people.find(p=>p.id===id)?.name||'?');
+    h=btn('go','h','‹ Zurück')+'<h1>İzin</h1>';
+    if(!hoca)h+=`<h2>İzin fragen</h2><select id="ih" aria-label="Hoca">${opts(people.filter(p=>p.role==='hoca').map(p=>[p.id,p.name]))}</select><select id="ic" aria-label="Kategorie">${opts(['Bütün gün','Dini ders','Etüt','Anderes'].map(x=>[x,x]))}</select><input id="id" type="date" aria-label="Datum" value="${today()}"><input id="ir" placeholder="Grund">${btn('send','','İzin senden',true)}`;
+    h+=`<h2>${hoca?'Anfragen an dich':'Meine İzin'}</h2>`+rows(list.map(r=>row(`${hoca?name(r.talebe)+': ':''}${esc(r.category)}, ${de(r.day)}<small>${hoca?'':'an '+name(r.hoca)+': '}${esc(r.reason)}</small>`,hoca&&r.status==='offen'?`<div class="acts">${btn('ja',r.id,'İzin geben',true)}${btn('nein',r.id,'Ablehnen')}</div>`:LABEL[r.status])));
+  }else{
+    h=btn('go','h','‹ Zurück')+'<h1>Yoklama</h1>';
+    if(hoca){
+      const talebe=await q(db.from('profiles').select('id,name').eq('role','talebe').eq('active',true).order('name'));
+      const att=await q(db.from('attendance').select('*').eq('day',date).eq('program',prog));
+      h+=`<select id="prog" aria-label="Zeit">${opts(programs.map(x=>[x,x]),prog)}</select><input id="date" type="date" aria-label="Datum" value="${date}">`
+      +rows(talebe.map(t=>{const v=att.find(a=>a.talebe===t.id)?.status;return row(esc(t.name),`<div class="acts">${['da','gec','fehlt','frei'].map(s=>btn('mark',t.id+'|'+s,LABEL[s],s===v)).join('')}</div>`)}));
+    }else{
+      const att=await q(db.from('attendance').select('*').eq('talebe',me.id).order('day',{ascending:false}).limit(100));
+      h+=rows(att.map(a=>row(`${esc(a.program)}<small>${de(a.day)}</small>`,LABEL[a.status])));
+    }
+  }
+  if(mine===turn)$('app').innerHTML=h;
+}
+async function act(a,v){
+  if(a==='in'){
+    const{error}=await db.auth.signInWithPassword({email:$('mail').value.trim(),password:$('pw').value});
+    if(error){say('Anmeldung fehlgeschlagen. Prüf E-Mail und Passwort.');return}
+    page='h';return start();
+  }
+  if(a==='out'){await db.auth.signOut();page='h';return start()}
+  if(a==='go'){page=v;scrollTo(0,0)}
+  if(a==='send'){
+    const reason=$('ir').value.trim(),day=$('id').value;
+    if(!reason||!day||!$('ih').value){say('Bitte Hoca, Datum und Grund angeben.');return}
+    await q(db.from('izin').insert({hoca:$('ih').value,category:$('ic').value,day,reason}));
+    say('İzin wurde gesendet.');
+  }
+  if(a==='ja'||a==='nein'){
+    const[r]=await q(db.from('izin').update({status:a}).eq('id',v).select());
+    const list=r.category==='Bütün gün'?programs:programs.filter(p=>p===r.category);
+    if(a==='ja'&&list.length)await q(db.from('attendance').upsert(list.map(program=>({talebe:r.talebe,day:r.day,program,status:'frei'}))));
+  }
+  if(a==='mark'){
+    const[talebe,status]=v.split('|');
+    await q(db.from('attendance').upsert({talebe,day:date,program:prog,status}));
+  }
+  await render();
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  say('');b.disabled=true;
+  try{await act(b.dataset.a,b.dataset.v)}catch(err){if(!$('msg').textContent)say('Keine Verbindung. Bitte nochmal versuchen.')}
+  b.disabled=false;
+});
+document.addEventListener('change',e=>{
+  if(e.target.id==='prog')prog=e.target.value;else if(e.target.id==='date')date=e.target.value||today();else return;
+  render();
+});
+setInterval(()=>{if(me&&page==='h'&&!document.hidden)render().catch(()=>{})},20000);
+start().catch(()=>say('Keine Verbindung zur Datenbank.'));
+</script>
+</body>
+</html>
